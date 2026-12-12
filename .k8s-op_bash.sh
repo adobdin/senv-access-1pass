@@ -1,25 +1,26 @@
-# k8s-op.sh — bash-версия (работает и в bash 3.2 из macOS, и в bash 4/5 из Homebrew)
-# Подключение: добавьте в ~/.bashrc строку
-#   source ~/.k8s-op.sh
-# Нужны: op, jq, fzf, kubectl
+# .k8s-op_bash.sh - bash version (works with the macOS bash 3.2 and Homebrew bash 4/5)
+# Usage: add this line to ~/.bashrc
+#   source ~/.k8s-op_bash.sh
+# Requirements: op (1Password CLI), jq, fzf, kubectl
 
 unalias k kctx kns ctx 2>/dev/null
 
 # ---------------------------------------------------------------------------
-# Префикс в приглашении (PS1)
-# Работает и тогда, когда PROMPT_COMMAND каждый раз пересобирает PS1:
-# наш хук добавляется в конец PROMPT_COMMAND и ставит/снимает префикс.
+# Prompt prefix (PS1)
+# Works even when PROMPT_COMMAND rebuilds PS1 on every prompt: our hook is
+# appended to the end of PROMPT_COMMAND and adds/removes the prefix.
 # ---------------------------------------------------------------------------
 _k_update_ps1() {
   local prefix="" safe=""
 
   if [[ -n "$KUBE_ITEM_TITLE" ]]; then
+    # escape characters that bash would interpret inside PS1
     safe="${KUBE_ITEM_TITLE//\\/\\\\}"
     safe="${safe//\$/\\\$}"
     prefix="$safe - "
   fi
 
-  # снять ранее добавленный префикс, если PS1 не пересобирался
+  # remove the previously added prefix if PS1 was not rebuilt in between
   if [[ -n "$_K_APPLIED_PREFIX" && "$PS1" == "$_K_APPLIED_PREFIX"* ]]; then
     PS1="${PS1#"$_K_APPLIED_PREFIX"}"
   fi
@@ -28,6 +29,7 @@ _k_update_ps1() {
   _K_APPLIED_PREFIX="$prefix"
 }
 
+# register the hook only once (safe to source this file multiple times)
 case "$PROMPT_COMMAND" in
   *_k_update_ps1*) ;;
   *)
@@ -46,6 +48,7 @@ _k_require_selection() {
   fi
 }
 
+# Fetch the kubeconfig from 1Password: try known fields first, then attached files
 _k_fetch_raw_config() {
   _k_require_selection || return 1
 
@@ -71,6 +74,8 @@ _k_fetch_raw_config() {
   printf "%s" "$raw_data"
 }
 
+# Run a command with KUBECONFIG pointing to a temporary file that is
+# removed right after the command finishes
 _k_with_temp_config() {
   _k_require_selection || return 1
 
@@ -93,6 +98,7 @@ _k_with_temp_config() {
   return $rc
 }
 
+# Build extra kubectl args (context and namespace) unless the user passed their own
 _k_collect_kubectl_args() {
   REPLY_ARGS=()
 
@@ -111,6 +117,7 @@ _k_collect_kubectl_args() {
   fi
 }
 
+# Pick a kubeconfig item (tagged "k8s-config") from 1Password
 k-select() {
   local selection item_id
 
@@ -135,6 +142,7 @@ k-select() {
   printf "Selected kubeconfig: %s\n" "$KUBE_ITEM_TITLE"
 }
 
+# kubectl wrapper that uses the selected kubeconfig, context and namespace
 k() {
   _k_require_selection || return 1
 
@@ -145,6 +153,7 @@ k() {
   _k_with_temp_config command kubectl "${final_args[@]}"
 }
 
+# Interactively select a cluster context
 ctx() {
   _k_require_selection || return 1
 
@@ -172,6 +181,7 @@ ctx() {
   fi
 }
 
+# Interactively select a namespace
 kns() {
   _k_require_selection || return 1
 
@@ -192,6 +202,7 @@ kns() {
   fi
 }
 
+# Set the context by name, or pick one interactively when called without arguments
 kctx() {
   if [[ $# -eq 0 ]]; then
     ctx
@@ -202,6 +213,7 @@ kctx() {
   printf "Context selected: %s\n" "$KUBE_CONTEXT_NAME"
 }
 
+# Clear the selection and sign out of 1Password
 k-logout() {
   unset KUBE_ITEM_ID
   unset KUBE_ITEM_TITLE
@@ -209,7 +221,7 @@ k-logout() {
   unset KUBE_CONTEXT_NAME
   unset KUBE_NAMESPACE
 
-  # префикс в приглашении снимется на следующем приглашении (_k_update_ps1)
+  # the prompt prefix is removed on the next prompt by _k_update_ps1
 
   op signout >/dev/null 2>&1
   printf "Logged out and selection cleared.\n"
@@ -218,6 +230,7 @@ k-logout() {
 # ---------------------------------------------------------------------------
 # SSH
 # ---------------------------------------------------------------------------
+# Pick an SSH key (tagged "ssh-key") from 1Password and add it to ssh-agent for 1 hour
 ssh-select() {
   local selection item_id item_title vault_id tmp_key rc
 
@@ -262,8 +275,7 @@ ssh-select() {
   ssh-add -t 1h "$tmp_key"
   rc=$?
 
-  # удаляем файл с ключом сразу, а не при закрытии терминала
+  # remove the key file immediately instead of waiting for the shell to exit
   rm -f "$tmp_key"
   return $rc
 }
-
